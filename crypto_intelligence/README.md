@@ -83,3 +83,12 @@ Macro CSV values are latest available revised observations, not point-in-time vi
 ## Tests
 
 Focused tests exercise chronological ensemble outputs, benchmark abstention, invalid inputs, missing baseline context, deterministic multi-asset demo, incomplete candle exclusion and contiguous market history. Live data connections must be smoke-tested in a deployment environment with internet access; the offline tests mock market responses and do not verify source uptime.
+
+## Benchmark alpha and beta
+
+The benchmark agent measures each asset's historical excess-return regression against Bitcoin (default), with 30-, 90- and 180-day matched daily windows. It retrieves the benchmark separately if it is outside the asset universe. All returns are computed from aligned, contiguous closed candles on the primary exchange. The daily intercept is alpha; beta measures sensitivity to the benchmark; correlation and R² describe how much of the historical variation is associated with that benchmark. Annualised alpha is the arithmetic daily intercept ×365, not a compound forecast. The annual risk-free rate defaults to zero (a benchmark-relative intercept, not a full CAPM estimate); a user can supply another rate. Missing/constant benchmark data produces unavailable metrics, not a default zero. These statistics are output alongside forecasts, not used to alter forecast direction or execute trades.
+
+```bash
+python -m crypto_intelligence --exchange binance --benchmark BTC --risk-windows 30,90,180
+python -m crypto_intelligence --coins SOL,LINK --benchmark ETH --risk-free-rate 3.5
+```

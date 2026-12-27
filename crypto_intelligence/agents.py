@@ -6,6 +6,7 @@ from statistics import mean
 import re, time
 from .sources import market, MACRO, macro_series, NEWS_QUERIES, headlines
 from .models import ensemble
+from .risk import benchmark_agent
 
 
 def parallel(jobs, workers=4):
@@ -82,22 +83,28 @@ def market_agent(symbol,now,primary):
     return {'primary':a,'secondary_source':b['source'] if b else None,'secondary_error':error,'gap':gap,'gap_note':'USD versus USDT, includes basis; no currency conversion'}
 
 
-def supervisor(coins,horizons,now,primary='coinbase',demo=False):
+def supervisor(coins,horizons,now,primary='coinbase',demo=False,benchmark='BTC',risk_windows=(30,90,180),annual_risk_free_pct=0.0):
+    requested=list(coins)
+    universe=list(dict.fromkeys([*requested,benchmark]))
     if demo:
         from .demo import demo_inputs
-        context,markets=demo_inputs(coins,now); errors={}
+        context,markets=demo_inputs(universe,now); errors={}
     else:
         with ThreadPoolExecutor(max_workers=2) as pool:
             context_future=pool.submit(context_agent,now)
-            markets,errors=parallel({c:(market_agent,(c,now,primary)) for c in coins})
+            markets,errors=parallel({c:(market_agent,(c,now,primary)) for c in universe})
             context=context_future.result()
     baseline=baseline_agent(context); reports={}
+    benchmark_market=markets.get(benchmark)
+    ref_candles=benchmark_market['primary']['candles'] if benchmark_market else []
     for coin,m in markets.items():
+        if coin not in requested: continue
         candles=m['primary']['candles']; prices=[p for t,p in candles]
         result={'price':prices[-1],'price_candle_open_utc':datetime.fromtimestamp(candles[-1][0],timezone.utc).isoformat(),'source':m['primary']['source'],'quote':m['primary']['quote'],'input_candles':candles,'cross_check':{k:v for k,v in m.items() if k!='primary'},'forecasts':{}}
+        result['benchmark_metrics']=benchmark_agent(candles,ref_candles,risk_windows,annual_risk_free_pct)
         for h in horizons:
             try:
                 f=ensemble(prices,h); result['forecasts'][str(h)]={**f,**decision_agent(f,baseline,m['gap'])}
             except ValueError as exc: result['forecasts'][str(h)]={'direction':'UNCERTAIN','error':str(exc)}
         reports[coin]=result
-    return {'as_of':now.isoformat(),'mode':'SYNTHETIC_DEMO' if demo else 'LIVE_RESEARCH','baseline':baseline,'context':context,'assets':reports,'asset_errors':errors,'horizon_unit':'days','disclaimer':'Research only. No trading or calibrated profit expectation.'}
+    return {'as_of':now.isoformat(),'mode':'SYNTHETIC_DEMO' if demo else 'LIVE_RESEARCH','baseline':baseline,'context':context,'assets':reports,'asset_errors':{c:e for c,e in errors.items() if c in requested},'benchmark':{'symbol':benchmark,'source':benchmark_market['primary']['source'] if benchmark_market else None,'quote':benchmark_market['primary']['quote'] if benchmark_market else None,'input_candles':ref_candles,'risk_windows_days':list(risk_windows),'annual_risk_free_pct':annual_risk_free_pct,'error':errors.get(benchmark)},'horizon_unit':'days','disclaimer':'Research only. No trading or calibrated profit expectation.'}
